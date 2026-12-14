@@ -8,41 +8,40 @@ import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
-import java.security.SecureRandom;
-import java.util.Base64;
-import java.util.Map;
-import org.eclipse.jetty.server.Server;
-import org.junit.jupiter.api.AfterAll;
-import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.context.SpringBootTest.WebEnvironment;
+import org.springframework.boot.web.context.WebServerApplicationContext;
+import org.springframework.boot.web.server.LocalServerPort;
+import org.springframework.context.ConfigurableApplicationContext;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
 
-/** #19 jetty-server/jetty-servlet: integração com o servidor numa porta livre. */
+/** #19 jetty-server/jetty-servlet (pelo spring-boot-starter-jetty): integração com o servidor numa porta livre. */
+@SpringBootTest(webEnvironment = WebEnvironment.RANDOM_PORT, properties = "chaos.seed=7")
 class AppIntegrationTest {
 
-    static final String SECRET = secret();
-
-    static String secret() {
-        byte[] bytes = new byte[32];
-        new SecureRandom().nextBytes(bytes);
-        return Base64.getEncoder().encodeToString(bytes);
-    }
+    static final String SECRET = Infra.secret();
 
     static final HttpClient HTTP = HttpClient.newHttpClient();
-    static Server server;
-    static String base;
+    @LocalServerPort
+    int port;
+    String base;
 
-    @BeforeAll
-    static void start() throws Exception {
-        server = App.start("127.0.0.1", 0, Map.of("CHAOS_JWT_SECRET", SECRET, "CHAOS_SEED", "7"));
-        base = "http://127.0.0.1:" + App.port(server);
+    @DynamicPropertySource
+    static void properties(DynamicPropertyRegistry registry) {
+        Infra.register(registry);
+        registry.add("chaos.jwt.secret", () -> SECRET);
     }
 
-    @AfterAll
-    static void stop() throws Exception {
-        server.stop();
+    @BeforeEach
+    void start() {
+        base = "http://127.0.0.1:" + port;
     }
 
-    static HttpResponse<String> call(String method, String path, String token, String body) throws Exception {
+    HttpResponse<String> call(String method, String path, String token, String body) throws Exception {
         HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(base + path))
                 .method(method, body == null ? HttpRequest.BodyPublishers.noBody() : HttpRequest.BodyPublishers.ofString(body));
         if (token != null) {
@@ -51,7 +50,7 @@ class AppIntegrationTest {
         return HTTP.send(req.build(), HttpResponse.BodyHandlers.ofString());
     }
 
-    static HttpResponse<String> runScenario(String name) throws Exception {
+    HttpResponse<String> runScenario(String name) throws Exception {
         return call("POST", "/chaos/scenario", Jwt.sign(SECRET, 60), "{\"name\":\"" + name + "\"}");
     }
 
@@ -101,14 +100,13 @@ class AppIntegrationTest {
 
     @Test
     void semSegredoOChaosFicaDesligado() throws Exception {
-        Server noSecret = App.start("127.0.0.1", 0, Map.of());
-        try {
+        try (ConfigurableApplicationContext noSecret = new SpringApplicationBuilder(App.class)
+                .properties(Infra.properties()).properties("server.port=0").run()) {
+            int noSecretPort = ((WebServerApplicationContext) noSecret).getWebServer().getPort();
             HttpResponse<String> resp = HTTP.send(HttpRequest.newBuilder(
-                    URI.create("http://127.0.0.1:" + App.port(noSecret) + "/chaos/scenarios")).build(),
+                    URI.create("http://127.0.0.1:" + noSecretPort + "/chaos/scenarios")).build(),
                     HttpResponse.BodyHandlers.ofString());
             assertEquals(503, resp.statusCode());
-        } finally {
-            noSecret.stop();
         }
     }
 }

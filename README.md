@@ -1,6 +1,6 @@
-# demo-service
+# pay-query-ms
 
-App Maven com cerca de 20 dependências de CVEs reais conhecidas, testes e CI no GitHub Actions. Dois papéis: alvo dos PRs draft do vuln fixer e alvo da injeção de falhas do replay (cenários em chaos/).
+Antigo `demo-service`. App Maven com cerca de 20 dependências de CVEs reais conhecidas, testes e CI no GitHub Actions. Dois papéis: alvo dos PRs draft do vuln fixer e alvo da injeção de falhas do replay (cenários em chaos/).
 
 ## Estado
 
@@ -28,7 +28,7 @@ JDK 21 e Maven 3.9. O serviço herda o `demo-parent` e consome a `demo-lib` (ADR
 (cd ../demo-parent && mvn -B -ntp install)
 (cd ../demo-lib && mvn -B -ntp install)
 mvn -B -ntp verify                     # testes, jar, target/lib e SBOM em target/bom.json
-java -jar target/demo-service.jar      # a partir do checkout (app.properties aponta para banner.txt do repo)
+java -jar target/pay-query-ms.jar      # a partir do checkout (app.properties aponta para banner.txt do repo)
 CHAOS_JWT_SECRET=<32+ caracteres> ./chaos/run-scenarios.sh
 ```
 
@@ -60,16 +60,16 @@ Cenários (latência, erro, OOM simulado com teto de 16 MB) ficam em `src/main/r
 
 | # | Dependência | Artefato onde é usada | Classe que usa | Teste que cobre | Classe esperada |
 |---|---|---|---|---|---|
-| 1 | log4j-core 2.14.1 (+ log4j-api) | demo-service (log4j-core) e demo-lib (log4j-api) | `Routes` | `Log4jCoreTest` | simples |
+| 1 | log4j-core 2.14.1 (+ log4j-api) | pay-query-ms (log4j-core) e demo-lib (log4j-api) | `Routes` | `Log4jCoreTest` | simples |
 | 2 | commons-text 1.9 | demo-lib | `chaos.Chaos` | `chaos.CommonsTextTest` | simples |
 | 3 | guava 31.1-jre | demo-lib | `chaos.Scenarios` | `chaos.GuavaTest` | simples |
 | 4 | commons-io 2.6 | demo-lib | `chaos.Scenarios` | `chaos.CommonsIoTest` | simples |
 | 5 | httpclient 4.5.12 | demo-lib | `Downstream` | `HttpClientTest` | simples |
 | 6 | nimbus-jose-jwt 9.31 | demo-lib | `Jwt` | `NimbusJoseJwtTest` | simples |
-| 7 | org.json 20220320 (profile `chaos`) | demo-service | `Routes` | `OrgJsonTest` | simples |
+| 7 | org.json 20220320 (profile `chaos`) | pay-query-ms | `Routes` | `OrgJsonTest` | simples |
 | 8 | protobuf-java 3.21.6 | demo-lib | `Metrics` | `ProtobufJavaTest` | simples |
 | 9 | commons-lang3 3.17.0 | demo-lib | `chaos.Chaos` | `chaos.CommonsLang3Test` | simples |
-| 10 | jackson-databind 2.13.2 (BOM) | demo-service e demo-lib | `Routes`, `chaos.Scenarios` | `JacksonDatabindTest` | simples |
+| 10 | jackson-databind 2.13.2 (BOM) | pay-query-ms e demo-lib | `Routes`, `chaos.Scenarios` | `JacksonDatabindTest` | simples |
 | 11 | json-smart 2.5.0 (via json-path) | demo-lib | `chaos.Scenarios` | `chaos.JsonSmartTest` | simples |
 | 12 | okio 2.8.0 (via okhttp) | demo-lib | `Metrics` | `OkioTest` | simples |
 | 13 | snakeyaml 1.33 | demo-lib | `chaos.Scenarios` | `chaos.SnakeYamlTest` | quebra |
@@ -78,5 +78,5 @@ Cenários (latência, erro, OOM simulado com teto de 16 MB) ficam em `src/main/r
 | 16 | commons-beanutils 1.9.3 | demo-lib | `chaos.Scenario` | `chaos.CommonsBeanutilsTest` | quebra |
 | 17 | spring-web 5.3.39 | demo-lib | `Downstream` | `SpringWebTest` | quebra |
 | 18 | commons-configuration2 2.7 | demo-lib (`Config`); teste e `app.properties` no serviço | `Config` | `CommonsConfiguration2Test` | quebra |
-| 19 | jetty-server 9.4.40 (+ jetty-servlet) | demo-service | `App`, `Routes` | `AppIntegrationTest` | quebra |
+| 19 | jetty-server 9.4.40 (+ jetty-servlet) | pay-query-ms | `App`, `Routes` | `AppIntegrationTest` | quebra |
 | 20 | commons-compress 1.21 | demo-lib | `chaos.OomFault` | `chaos.CommonsCompressTest` | quebra |

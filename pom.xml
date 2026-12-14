@@ -11,7 +11,7 @@
   </parent>
 
   <!-- Alvo do vuln fixer (ADR-0005): as versões de terceiros moram no demo-parent e na demo-lib, nunca aqui. -->
-  <artifactId>demo-service</artifactId>
+  <artifactId>pay-query-ms</artifactId>
   <version>0.1.0</version>
   <packaging>jar</packaging>
 
@@ -72,7 +72,7 @@
   </profiles>
 
   <build>
-    <finalName>demo-service</finalName>
+    <finalName>pay-query-ms</finalName>
     <resources>
       <!-- Só app.properties é filtrado (delimitador @): o lookup url recebe o caminho absoluto de banner.txt no repo. -->
       <resource>

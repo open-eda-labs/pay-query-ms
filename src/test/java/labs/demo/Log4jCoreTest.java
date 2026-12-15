@@ -1,5 +1,6 @@
 package labs.demo;
 
+import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.io.StringWriter;
@@ -39,12 +40,15 @@ class Log4jCoreTest {
                 null, out, "memoria", false, true);
         memory.start();
         ctx.getRootLogger().addAppender(memory);
+        String line = "INFO requisicao rota=GET /downstream status=200";
         try {
             HttpClient.newHttpClient().send(HttpRequest.newBuilder(
                     URI.create("http://127.0.0.1:" + port + "/downstream")).build(), HttpResponse.BodyHandlers.discarding());
+            // O Jetty pode entregar a resposta antes de o filtro registrar a linha: espera por ela.
+            await().until(() -> out.toString().contains(line));
         } finally {
             ctx.getRootLogger().removeAppender(memory);
         }
-        assertTrue(out.toString().contains("INFO requisicao rota=GET /downstream status=200"), out.toString());
+        assertTrue(out.toString().contains(line), out.toString());
     }
 }

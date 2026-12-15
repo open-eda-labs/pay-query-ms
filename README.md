@@ -1,10 +1,21 @@
 # pay-query-ms
 
-Antigo `demo-service`. App Maven com cerca de 20 dependências de CVEs reais conhecidas, testes e CI no GitHub Actions. Dois papéis: alvo dos PRs draft do vuln fixer e alvo da injeção de falhas do replay (cenários em chaos/).
+Lado de consulta do workload de pagamentos: `GET /v1/payments/{id}` e `GET /v1/accounts/{id}/statement`, montados só pelos eventos `payment.updated` e `ledger.changed` do NATS JetStream. Especificação em [pagamentos.md](https://github.com/open-eda-labs/open-eda-labs.github.io/blob/main/docs/architecture/alvo/pagamentos.md); plano em [plano-nuvem.md](https://github.com/open-eda-labs/open-eda-labs.github.io/blob/main/docs/architecture/alvo/plano-nuvem.md), tarefa 3.
+
+Antigo `demo-service`: continua com cerca de 20 dependências de CVEs reais conhecidas, alvo dos PRs draft do vuln fixer e da injeção de falhas do replay (cenários em chaos/). Base Spring Boot 2.7.18 com Jetty 9 (ADR-0020), antiga de propósito. A imagem nunca é publicada.
 
 ## Estado
 
-App implementado (commit base dos 20 PRs do vuln fixer). Etapas do plano: P0, P1, P5. Decisões relacionadas: D-29, D-35, D-39.
+Leitura e consultas implementadas na onda 1 (2026-12-14). Etapas do plano: P0, P1, P5. Decisões relacionadas: D-29, D-35, D-39, ADR-0005, ADR-0020. O scan do OSV antes e depois da troca de base está em [docs/osv-scan.md](docs/osv-scan.md): de 26 pacotes e 96 pares para 39 e 137. A medição antiga do vuln fixer vira histórico.
+
+## Leitura
+
+- **Consumidor:** durável `pay-query` no stream `PAY` (`contract/events/stream.json`), assuntos `payment.updated` e `ledger.changed`, confirmação manual, `ack_wait` de 30 s e `max_deliver` sem limite. Um lote de até 100 eventos por transação; a confirmação sai só depois do commit. Lote que falha volta com `nak` em 1 s.
+- **Repetição:** par `ce-source` e `ce-id` (`processed_event`). **Ordem:** versão por agregado; versão menor ou igual é descartada. Lançamentos entram uma vez, em qualquer ordem.
+- **Evento inválido:** cabeçalhos e corpo validados pelo JSON Schema da cópia do contrato (`contract/`, commit em `contract/COMMIT`); inválido vai para a tabela `quarantine` e a fila segue.
+- **Consultas:** o `sub` do JWT HS256 é a conta de quem pede. Conta de outro dá 404 nas duas rotas; sem token, 401. Pagamento ainda não projetado dá 202 com `Retry-After: 1`, nunca 503. Conta sem evento dá 404.
+- **Banco:** esquema `query`, papel `pay_query`; o Flyway cria as tabelas.
+- **Log:** nenhum texto de evento ou de requisição; só a rota do código, contagens e a classe do erro.
 
 ## Contexto
 
@@ -27,16 +38,22 @@ JDK 21 e Maven 3.9. O serviço herda o `demo-parent` e consome a `demo-lib` (ADR
 ```sh
 (cd ../demo-parent && mvn -B -ntp install)
 (cd ../demo-lib && mvn -B -ntp install)
-mvn -B -ntp verify                     # testes, jar, target/lib e SBOM em target/bom.json
+mvn -B -ntp verify                     # testes (Docker: PostgreSQL e NATS), jar do Boot e SBOM em target/bom.json
 java -jar target/pay-query-ms.jar      # a partir do checkout (app.properties aponta para banner.txt do repo)
+docker build -f pay-query-ms/Dockerfile -t pay-query-ms:local ..   # contexto: a pasta dos três repositórios; nunca publicar
 CHAOS_JWT_SECRET=<32+ caracteres> ./chaos/run-scenarios.sh
 ```
 
-O CI instala o `demo-parent` e a `demo-lib` da `main` (checkout dos repositórios públicos) no `~/.m2` do runner, gera um `settings.xml` com os servidores `github` (demo-parent) e `github-demo-lib` (demo-lib), ambos com o `GITHUB_TOKEN`, roda `mvn -B -ntp verify` e publica o SBOM. Só fica verde depois de os PRs do parent e da lib estarem na `main`. Não há scan OSV no CI: o re-scan é do fluxo do vuln fixer.
+Os testes usam `DATABASE_URL` (`postgres://pay_query@host:porta/banco`) e `NATS_URL`; sem elas, sobem `postgres:18.7` e `nats:2.11.17-alpine` com Testcontainers e criam o papel, o esquema e o stream.
+
+O CI roda o lint e o `contract` da org e, no próprio repositório, instala o `demo-parent` e a `demo-lib` da branch de mesmo nome do PR, senão da `main` (checkout dos repositórios públicos), no `~/.m2` do runner, gera um `settings.xml` com os servidores `github` (demo-parent) e `github-demo-lib` (demo-lib), ambos com o `GITHUB_TOKEN`, roda `mvn -B -ntp verify` e publica o SBOM. Só fica verde depois de os PRs do parent e da lib estarem na `main`. Não há scan OSV no CI: o re-scan é do fluxo do vuln fixer.
 
 | Variável | Padrão | Uso |
 |---|---|---|
 | `PORT` | `8080` | porta HTTP |
+| `SPRING_DATASOURCE_URL`, `SPRING_DATASOURCE_USERNAME` | (nenhum) | PostgreSQL da leitura, papel `pay_query` |
+| `NATS_URL` | (nenhum) | NATS com o stream `PAY` |
+| `DEMO_JWT_SECRET` | (nenhum) | segredo HS256 do JWT de `/v1/*`, 32+ bytes; sem ele o app não sobe |
 | `BIND` | `127.0.0.1` | endereço de escuta |
 | `CHAOS_JWT_SECRET` | (nenhum) | segredo HS256 de `/chaos/*`, 32+ caracteres; sem ele `/chaos/*` responde 503 |
 | `CHAOS_SEED` | `42` | seed do jitter de latência |
@@ -46,6 +63,8 @@ O CI instala o `demo-parent` e a `demo-lib` da `main` (checkout dos repositório
 
 | Endpoint | O que faz |
 |---|---|
+| `GET /v1/payments/{id}` | situação do pagamento (JWT; 202 se ainda não projetado) |
+| `GET /v1/accounts/{id}/statement` | saldo e lançamentos da conta (JWT) |
 | `GET /health` | status, banner e saúde do downstream |
 | `GET /work` | chama o downstream simulado via RestTemplate |
 | `GET /downstream` | downstream simulado |
@@ -78,5 +97,5 @@ Cenários (latência, erro, OOM simulado com teto de 16 MB) ficam em `src/main/r
 | 16 | commons-beanutils 1.9.3 | demo-lib | `chaos.Scenario` | `chaos.CommonsBeanutilsTest` | quebra |
 | 17 | spring-web 5.3.39 | demo-lib | `Downstream` | `SpringWebTest` | quebra |
 | 18 | commons-configuration2 2.7 | demo-lib (`Config`); teste e `app.properties` no serviço | `Config` | `CommonsConfiguration2Test` | quebra |
-| 19 | jetty-server 9.4.40 (+ jetty-servlet) | pay-query-ms | `App`, `Routes` | `AppIntegrationTest` | quebra |
+| 19 | jetty-server 9.4.40 (pelo `spring-boot-starter-jetty`) | pay-query-ms | `App`, `Routes` | `AppIntegrationTest` | quebra |
 | 20 | commons-compress 1.21 | demo-lib | `chaos.OomFault` | `chaos.CommonsCompressTest` | quebra |

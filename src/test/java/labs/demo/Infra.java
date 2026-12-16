@@ -88,8 +88,9 @@ final class Infra {
         return "postgres://pay_query@" + pg.getHost() + ":" + pg.getMappedPort(5432) + "/" + pg.getDatabaseName();
     }
 
+    /** 64 bytes: dá para assinar também em HS512 com o mesmo segredo (teste de algoritmo errado). */
     static String secret() {
-        byte[] bytes = new byte[32];
+        byte[] bytes = new byte[64];
         new SecureRandom().nextBytes(bytes);
         return Base64.getEncoder().encodeToString(bytes);
     }
@@ -130,7 +131,11 @@ final class Infra {
     }
 
     static void publish(Event e) {
-        Map<String, String> h = new HashMap<>(Map.of("ce-id", e.ceId(), "ce-source", "pay-test", "ce-type", e.subject(),
+        publish(e, "pay-test");
+    }
+
+    static void publish(Event e, String source) {
+        Map<String, String> h = new HashMap<>(Map.of("ce-id", e.ceId(), "ce-source", source, "ce-type", e.subject(),
                 "ce-time", "2026-12-14T15:30:01.123Z", "traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01"));
         publish(e.subject(), h, e.body());
     }
@@ -161,9 +166,13 @@ final class Infra {
     }
 
     static String token(String account) throws JOSEException {
-        SignedJWT jwt = new SignedJWT(new JWSHeader(JWSAlgorithm.HS256), new JWTClaimsSet.Builder().subject(account)
+        return token(JWSAlgorithm.HS256, JWT_SECRET, new JWTClaimsSet.Builder().subject(account)
                 .expirationTime(Date.from(Instant.now().plus(Duration.ofMinutes(5)))).build());
-        jwt.sign(new MACSigner(JWT_SECRET.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    static String token(JWSAlgorithm alg, String secret, JWTClaimsSet claims) throws JOSEException {
+        SignedJWT jwt = new SignedJWT(new JWSHeader(alg), claims);
+        jwt.sign(new MACSigner(secret.getBytes(StandardCharsets.UTF_8)));
         return jwt.serialize();
     }
 

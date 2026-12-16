@@ -8,14 +8,22 @@ import static labs.demo.Infra.publish;
 import static org.awaitility.Awaitility.await;
 import static org.hamcrest.Matchers.equalTo;
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.dataformat.yaml.YAMLMapper;
+import io.nats.client.Message;
+import io.nats.client.impl.Headers;
 import java.io.File;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -31,6 +39,9 @@ class ReadModelTest {
 
     @Autowired
     JdbcTemplate jdbc;
+
+    @Autowired
+    Projector projector;
 
     @DynamicPropertySource
     static void properties(DynamicPropertyRegistry registry) {
@@ -94,24 +105,80 @@ class ReadModelTest {
                 jdbc.queryForList("SELECT entry_id FROM entry WHERE account_id = ? ORDER BY entry_id", String.class, acc));
     }
 
+    /** Mensagem do NATS com os cabeçalhos do contrato, para entregar um lote exato ao Projector. */
+    static Message message(Infra.Event e) {
+        Headers h = new Headers();
+        h.put("ce-id", e.ceId());
+        h.put("ce-source", "pay-test");
+        h.put("ce-type", e.subject());
+        h.put("ce-time", "2026-12-14T15:30:01Z");
+        h.put("traceparent", "00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01");
+        Message m = mock(Message.class);
+        when(m.getSubject()).thenReturn(e.subject());
+        when(m.hasHeaders()).thenReturn(true);
+        when(m.getHeaders()).thenReturn(h);
+        when(m.getData()).thenReturn(e.body().getBytes(StandardCharsets.UTF_8));
+        return m;
+    }
+
     @Test
-    void ackOnlyAfterCommit() throws Exception {
+    void ackOnlyAfterCommit() {
         String acc = id("acc");
         String pay = id("pay");
-        // O banco falha para a leitura: a tabela some enquanto o evento chega.
-        jdbc.execute("ALTER TABLE payment RENAME TO payment_fora");
+        Message first = message(payment(pay, acc, 1, "RECEIVED"));
+        Message second = message(ledger(acc, 1, 1000, 1000, null));
+        // Lote de 2; o banco falha no 2º: a tabela account some.
+        jdbc.execute("ALTER TABLE account RENAME TO account_fora");
         try {
-            publish(payment(pay, acc, 1, "RECEIVED"));
-            // Entregue, não gravado e não confirmado: o JetStream reentrega.
-            await().atMost(WAIT).until(() -> Infra.consumer().getRedelivered() > 0);
-            assertEquals(false, Infra.caughtUp());
+            projector.project(List.of(first, second));
         } finally {
-            jdbc.execute("ALTER TABLE payment_fora RENAME TO payment");
+            jdbc.execute("ALTER TABLE account_fora RENAME TO account");
         }
-        // O evento volta e é gravado.
-        await().atMost(WAIT).until(() -> jdbc.queryForList("SELECT status FROM payment WHERE payment_id = ?", String.class, pay),
-                equalTo(List.of("RECEIVED")));
+        // Nada confirmado: os dois voltam, o 1º também. Nada gravado, nada na quarentena.
+        verify(first).nakWithDelay(Projector.RETRY);
+        verify(second).nakWithDelay(Projector.RETRY);
+        verify(first, never()).ack();
+        verify(second, never()).ack();
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM payment WHERE payment_id = ?", Integer.class, pay));
+        assertEquals(0, jdbc.queryForObject("SELECT count(*) FROM quarantine WHERE convert_from(body, 'UTF8') LIKE ?", Integer.class,
+                "%" + acc + "%"));
+
+        // A reentrega, com o banco de volta, grava os dois e confirma depois do commit.
+        projector.project(List.of(first, second));
+        verify(first).ack();
+        verify(second).ack();
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM payment WHERE payment_id = ?", Integer.class, pay));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM account WHERE account_id = ?", Integer.class, acc));
+    }
+
+    @Test
+    void poisonEventIsQuarantinedAndTheRestIsProjected() {
+        String acc = id("acc");
+        String before = id("pay");
+        String after = id("pay");
+        // Válido pelo esquema, mas o banco recusa: ce-source enorme e incompressível estoura o índice de processed_event.
+        Infra.Event poison = payment(id("pay"), acc, 1, "SENT");
+        StringBuilder source = new StringBuilder();
+        while (source.length() < 6000) {
+            source.append(UUID.randomUUID());
+        }
+        publish(payment(before, acc, 1, "SENT"));
+        publish(poison, source.toString());
+        publish(payment(after, acc, 1, "SENT"));
+
         awaitCaughtUp();
+        assertEquals(2, jdbc.queryForObject("SELECT count(*) FROM payment WHERE payment_id IN (?, ?)", Integer.class, before, after));
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM quarantine WHERE ce_id = ?", Integer.class, poison.ceId()));
+    }
+
+    @Test
+    void quarantineIsIdempotent() {
+        // Reentrega do mesmo evento inválido (mesmo ce-source e ce-id): uma linha só.
+        Infra.Event invalid = new Infra.Event("payment.updated", id("evt"), "{nao e json");
+        publish(invalid);
+        publish(invalid);
+        awaitCaughtUp();
+        assertEquals(1, jdbc.queryForObject("SELECT count(*) FROM quarantine WHERE ce_id = ?", Integer.class, invalid.ceId()));
     }
 
     @Test

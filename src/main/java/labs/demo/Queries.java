@@ -17,13 +17,14 @@ import org.springframework.web.bind.annotation.RestController;
 
 /**
  * As duas consultas (pagamentos.md). Dono do dado: o sub do JWT é a conta de quem pede; conta de outro responde
- * 404, como se não existisse. A leitura nunca decide dinheiro.
+ * 404. Isso ainda deixa saber se um id de pagamento existe (404 contra o 202 do não projetado): pergunta aberta
+ * ao Rafa. A leitura nunca decide dinheiro.
  */
 @RestController
 @RequestMapping("/v1")
 class Queries {
 
-    record Balance(@JsonProperty("account_id") String accountId, @JsonProperty("version") long version,
+    record Balance(@JsonProperty("account_id") String accountId, long version,
             @JsonProperty("posted_cents") long postedCents, @JsonProperty("available_cents") long availableCents) {}
 
     record Statement(Balance balance, List<LedgerChanged.Entry> entries) {}

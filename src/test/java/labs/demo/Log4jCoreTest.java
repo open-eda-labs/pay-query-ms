@@ -34,16 +34,25 @@ class Log4jCoreTest {
 
     @Test
     void logaCadaRequisicaoNumAppenderEmMemoria() throws Exception {
+        logs("/downstream", "INFO requisicao rota=GET /downstream status=200");
+    }
+
+    /** O filtro roda antes do Spring Security: a recusa também vira log e métrica. */
+    @Test
+    void logaARecusaDoSpringSecurity() throws Exception {
+        logs("/v1/payments/qualquer", "INFO requisicao rota=desconhecida status=401");
+    }
+
+    void logs(String path, String line) throws Exception {
         StringWriter out = new StringWriter();
         LoggerContext ctx = (LoggerContext) LogManager.getContext(false);
         Appender memory = WriterAppender.createAppender(PatternLayout.newBuilder().withPattern("%p %m%n").build(),
                 null, out, "memoria", false, true);
         memory.start();
         ctx.getRootLogger().addAppender(memory);
-        String line = "INFO requisicao rota=GET /downstream status=200";
         try {
             HttpClient.newHttpClient().send(HttpRequest.newBuilder(
-                    URI.create("http://127.0.0.1:" + port + "/downstream")).build(), HttpResponse.BodyHandlers.discarding());
+                    URI.create("http://127.0.0.1:" + port + path)).build(), HttpResponse.BodyHandlers.discarding());
             // O Jetty pode entregar a resposta antes de o filtro registrar a linha: espera por ela.
             await().until(() -> out.toString().contains(line));
         } finally {

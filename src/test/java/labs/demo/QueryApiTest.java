@@ -11,9 +11,15 @@ import static org.awaitility.Awaitility.await;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.PlainJWT;
 import java.net.http.HttpResponse;
 import java.time.Duration;
+import java.time.Instant;
+import java.util.Date;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
@@ -54,6 +60,31 @@ class QueryApiTest {
         }
         assertTrue(get(port, "/v1/accounts/" + acc + "/statement", owner).body()
                 .contains("\"posted_cents\":98950,\"available_cents\":98950"));
+    }
+
+    /** Caso 9 da bancada: todo token errado, em toda rota, dá 401. */
+    @Test
+    void wrongTokenIs401OnEveryRoute() throws Exception {
+        String acc = id("acc");
+        Date future = Date.from(Instant.now().plus(Duration.ofMinutes(5)));
+        JWTClaimsSet valid = new JWTClaimsSet.Builder().subject(acc).expirationTime(future).build();
+        Map<String, String> wrong = Map.of(
+                "outro segredo", token(JWSAlgorithm.HS256, Infra.secret(), valid),
+                "expirado", token(JWSAlgorithm.HS256, Infra.JWT_SECRET, new JWTClaimsSet.Builder().subject(acc)
+                        .expirationTime(Date.from(Instant.now().minus(Duration.ofMinutes(5)))).build()),
+                "alg none", new PlainJWT(valid).serialize(),
+                "HS512", token(JWSAlgorithm.HS512, Infra.JWT_SECRET, valid),
+                "sem sub", token(JWSAlgorithm.HS256, Infra.JWT_SECRET, new JWTClaimsSet.Builder().expirationTime(future).build()),
+                "sem exp", token(JWSAlgorithm.HS256, Infra.JWT_SECRET, new JWTClaimsSet.Builder().subject(acc).build()));
+        for (String route : List.of("/v1/payments/" + id("pay"), "/v1/accounts/" + acc + "/statement")) {
+            wrong.forEach((name, jwt) -> {
+                try {
+                    assertEquals(401, get(port, route, jwt).statusCode(), name + " em " + route);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+        }
     }
 
     @Test

@@ -8,12 +8,16 @@ import javax.servlet.http.HttpServletResponse;
 import labs.demo.lib.Metrics;
 import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
+import org.springframework.boot.autoconfigure.security.SecurityProperties;
+import org.springframework.core.annotation.Order;
 import org.springframework.stereotype.Component;
 import org.springframework.web.filter.OncePerRequestFilter;
 import org.springframework.web.servlet.HandlerMapping;
 
 /** Uma linha de log e uma métrica por requisição, com a rota do código, nunca o texto da requisição. */
+// Antes da cadeia do Spring Security: a recusa (401) também vira log e métrica.
 @Component
+@Order(SecurityProperties.DEFAULT_FILTER_ORDER - 1)
 class RequestLog extends OncePerRequestFilter {
 
     private static final Logger LOG = LogManager.getLogger(RequestLog.class);

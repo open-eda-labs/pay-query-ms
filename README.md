@@ -6,7 +6,7 @@ Antigo `demo-service`: continua com cerca de 20 dependências de CVEs reais conh
 
 ## Estado
 
-Leitura e consultas implementadas na onda 1 (2026-12-14). Etapas do plano: P0, P1, P5. Decisões relacionadas: D-29, D-35, D-39, ADR-0005, ADR-0020. O scan do OSV antes e depois da troca de base está em [docs/osv-scan.md](docs/osv-scan.md): de 26 pacotes e 96 pares para 39 e 137. A medição antiga do vuln fixer vira histórico.
+Leitura e consultas implementadas na onda 1 (2026-12-14). Etapas do plano: P0, P1, P5. Decisões relacionadas: D-29, D-35, D-39, ADR-0005, ADR-0020. O scan do OSV antes e depois da troca de base está em [docs/osv-scan.md](docs/osv-scan.md): de 26 pacotes e 96 pares para 41 e 139. A medição antiga do vuln fixer vira histórico.
 
 ## Leitura
 
@@ -14,8 +14,11 @@ Leitura e consultas implementadas na onda 1 (2026-12-14). Etapas do plano: P0, P
 - **Repetição:** par `ce-source` e `ce-id` (`processed_event`). **Ordem:** versão por agregado; versão menor ou igual é descartada. Lançamentos entram uma vez, em qualquer ordem.
 - **Evento inválido:** cabeçalhos e corpo validados pelo JSON Schema da cópia do contrato (`contract/`, commit em `contract/COMMIT`); inválido vai para a tabela `quarantine` e a fila segue.
 - **Consultas:** o `sub` do JWT HS256 é a conta de quem pede. Conta de outro dá 404 nas duas rotas; sem token, 401. Pagamento ainda não projetado dá 202 com `Retry-After: 1`, nunca 503. Conta sem evento dá 404.
-- **Banco:** esquema `query`, papel `pay_query`; o Flyway cria as tabelas.
-- **Log:** nenhum texto de evento ou de requisição; só a rota do código, contagens e a classe do erro.
+- **Banco:** esquema `query`, papel `pay_query`; o Flyway cria as tabelas. Banco fora do ar na partida derruba o app (o Flyway migra antes de subir): o reinício do pod cobre esse caso.
+- **NATS fora do ar na partida:** o app sobe e o jnats reconecta (`connectReconnectOnConnect`); o consumidor é criado quando o NATS responder.
+- **Lote que o banco recusa:** refeito evento a evento, cada um num savepoint. O que o banco recusa pelo próprio dado (SQLSTATE 22, 23 ou 54) vai para a quarentena e é confirmado; falha de infraestrutura devolve o lote inteiro com `nak`.
+- **Saúde:** `/actuator/health/liveness` cai (503) se a thread da leitura morrer, e a sonda do pod reinicia o serviço.
+- **Log:** uma linha por requisição, inclusive a recusa do Spring Security (o filtro roda antes dele); nenhum texto de evento ou de requisição; só a rota do código, contagens e a classe do erro.
 
 ## Contexto
 

@@ -1,0 +1,3 @@
+# BuildKit lê este arquivo ao lado do Dockerfile; os padrões valem a partir do contexto (a pasta dos três repositórios).
+**/target
+**/.git

@@ -7,16 +7,16 @@
   <parent>
     <groupId>labs.demo</groupId>
     <artifactId>demo-parent</artifactId>
-    <version>1.0.0</version>
+    <version>2.0.0</version>
   </parent>
 
   <!-- Alvo do vuln fixer (ADR-0005): as versões de terceiros moram no demo-parent e na demo-lib, nunca aqui. -->
-  <artifactId>demo-service</artifactId>
+  <artifactId>pay-query-ms</artifactId>
   <version>0.1.0</version>
   <packaging>jar</packaging>
 
   <properties>
-    <demo-lib.version>1.0.0</demo-lib.version>
+    <demo-lib.version>2.0.0</demo-lib.version>
   </properties>
 
   <!-- O Maven precisa achar o demo-parent e a demo-lib (outros repositórios) no GitHub Packages; um id por URL. -->
@@ -36,21 +36,76 @@
       <artifactId>demo-lib</artifactId>
       <version>${demo-lib.version}</version>
     </dependency>
+    <!-- Declarado direto para excluir o Logback de todos os starters: o log é o Log4j 2 (alvo #1 do vuln fixer). -->
     <dependency>
-      <groupId>org.apache.logging.log4j</groupId>
-      <artifactId>log4j-core</artifactId>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-starter-logging</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
-      <groupId>org.eclipse.jetty</groupId>
-      <artifactId>jetty-server</artifactId>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-log4j2</artifactId>
+    </dependency>
+    <!-- Jetty 9 no lugar do Tomcat (ADR-0020, alvo #19). -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+      <exclusions>
+        <exclusion>
+          <groupId>org.springframework.boot</groupId>
+          <artifactId>spring-boot-starter-tomcat</artifactId>
+        </exclusion>
+      </exclusions>
     </dependency>
     <dependency>
-      <groupId>org.eclipse.jetty</groupId>
-      <artifactId>jetty-servlet</artifactId>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jetty</artifactId>
+    </dependency>
+    <!-- Leitura: JdbcTemplate e Flyway no PostgreSQL, eventos do NATS JetStream, dono do dado pelo JWT. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-jdbc</artifactId>
     </dependency>
     <dependency>
-      <groupId>org.junit.jupiter</groupId>
-      <artifactId>junit-jupiter</artifactId>
+      <groupId>org.flywaydb</groupId>
+      <artifactId>flyway-core</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>runtime</scope>
+    </dependency>
+    <dependency>
+      <groupId>io.nats</groupId>
+      <artifactId>jnats</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-oauth2-resource-server</artifactId>
+    </dependency>
+    <!-- Sondas do pod: a vivacidade cai quando a thread da leitura morre. -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.awaitility</groupId>
+      <artifactId>awaitility</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
@@ -72,14 +127,21 @@
   </profiles>
 
   <build>
-    <finalName>demo-service</finalName>
+    <finalName>pay-query-ms</finalName>
     <resources>
-      <!-- Só app.properties é filtrado (delimitador @): o lookup url recebe o caminho absoluto de banner.txt no repo. -->
+      <!-- Só app.properties é filtrado (delimitador @ do Boot): o lookup url recebe o caminho absoluto de banner.txt no repo. -->
       <resource>
         <directory>src/main/resources</directory>
         <filtering>true</filtering>
         <includes>
           <include>app.properties</include>
+        </includes>
+      </resource>
+      <!-- Esquemas da cópia do contrato no classpath (events/...), para o EventReader da demo-lib. -->
+      <resource>
+        <directory>contract</directory>
+        <includes>
+          <include>events/*/schema.yaml</include>
         </includes>
       </resource>
       <resource>
@@ -91,45 +153,8 @@
     </resources>
     <plugins>
       <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-resources-plugin</artifactId>
-        <configuration>
-          <propertiesEncoding>UTF-8</propertiesEncoding>
-          <useDefaultDelimiters>false</useDefaultDelimiters>
-          <delimiters>
-            <delimiter>@</delimiter>
-          </delimiters>
-        </configuration>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-jar-plugin</artifactId>
-        <configuration>
-          <archive>
-            <manifest>
-              <mainClass>labs.demo.App</mainClass>
-              <addClasspath>true</addClasspath>
-              <classpathPrefix>lib/</classpathPrefix>
-            </manifest>
-          </archive>
-        </configuration>
-      </plugin>
-      <plugin>
-        <groupId>org.apache.maven.plugins</groupId>
-        <artifactId>maven-dependency-plugin</artifactId>
-        <executions>
-          <execution>
-            <id>lib</id>
-            <phase>package</phase>
-            <goals>
-              <goal>copy-dependencies</goal>
-            </goals>
-            <configuration>
-              <includeScope>runtime</includeScope>
-              <outputDirectory>${project.build.directory}/lib</outputDirectory>
-            </configuration>
-          </execution>
-        </executions>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
       </plugin>
       <plugin>
         <groupId>org.cyclonedx</groupId>

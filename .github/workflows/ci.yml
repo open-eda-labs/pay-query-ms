@@ -20,8 +20,7 @@ jobs:
       contents: read
       packages: read
     steps:
-      # Pendência: pinar por SHA de commit (D-40).
-      - uses: actions/checkout@v4.2.2
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
       # Irmãos na branch de mesmo nome do PR (mudança encadeada entre repositórios), senão na main.
@@ -33,7 +32,7 @@ jobs:
             || git clone -q --depth 1 https://github.com/open-eda-labs/demo-parent demo-parent
           git clone -q --depth 1 --branch "$B" https://github.com/open-eda-labs/demo-lib demo-lib \
             || git clone -q --depth 1 https://github.com/open-eda-labs/demo-lib demo-lib
-      - uses: actions/setup-java@v6.3.0
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
         with:
           distribution: temurin
           java-version: '21'
@@ -73,7 +72,7 @@ jobs:
         env:
           GITHUB_ACTOR: ${{ github.actor }}
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      - uses: actions/upload-artifact@v7.0.2
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sbom
           path: target/bom.json
